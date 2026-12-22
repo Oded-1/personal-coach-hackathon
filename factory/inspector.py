@@ -174,9 +174,18 @@ def check_plan(plan: dict, facts: dict, rules: dict) -> list[str]:
     return bad
 
 
+def check_not_copied(plan: dict) -> list[str]:
+    """The coach must write its own plan, not hand in one of the example plans."""
+    for ex in sorted((HERE / "examples").glob("*.json")):
+        sample = json.loads(ex.read_text())
+        if plan.get("days") == sample.get("days") or plan.get("decisions") == sample.get("decisions"):
+            return [f"[COPY] This plan is copied from factory/examples/{ex.name}. Write your own plan from facts.json."]
+    return []
+
+
 def inspect(plan: dict, facts: dict, rules: dict) -> list[str]:
     """All problems; an empty list means the plan passed."""
-    return check_receipts(plan, facts, rules) + check_plan(plan, facts, rules)
+    return check_not_copied(plan) + check_receipts(plan, facts, rules) + check_plan(plan, facts, rules)
 
 
 def proof_sheet(plan: dict, facts: dict, rules: dict, as_of: str = "") -> str:
@@ -215,19 +224,23 @@ def main() -> None:
     ap.add_argument("plan", type=Path)
     ap.add_argument("--facts", type=Path, default=HERE / "out" / "facts.json")
     ap.add_argument("--proof", type=Path, default=HERE / "out" / "proof_sheet.md")
+    ap.add_argument("--report", type=Path, default=HERE / "out" / "inspector_report.txt",
+                    help="the verdict is also written here, so the coach can read it on a retry")
     args = ap.parse_args()
     plan = json.loads(args.plan.read_text())
     report = json.loads(args.facts.read_text())
     rules = load_rules()
     problems = inspect(plan, report["facts"], rules)
+    args.report.parent.mkdir(parents=True, exist_ok=True)
     if problems:
-        print(f"REJECTED: {len(problems)} problem(s). Fix every one and resubmit:\n")
-        for p in problems:
-            print(f"  ✗ {p}")
+        text = f"REJECTED: {len(problems)} problem(s). Fix every one and resubmit:\n\n" + "\n".join(f"  ✗ {p}" for p in problems)
+        print(text)
+        args.report.write_text(text + "\n")
         sys.exit(1)
-    args.proof.parent.mkdir(parents=True, exist_ok=True)
     args.proof.write_text(proof_sheet(plan, report["facts"], rules, report.get("as_of", "")))
-    print(f"PASSED. Every decision has research and data behind it. Proof sheet: {args.proof}")
+    text = f"PASSED. Every decision has research and data behind it. Proof sheet: {args.proof}"
+    print(text)
+    args.report.write_text(text + "\n")
 
 
 if __name__ == "__main__":

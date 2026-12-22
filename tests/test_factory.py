@@ -38,8 +38,13 @@ def test_facts_have_ids(facts):
     assert facts["F01"] == {"name": "sets_per_week.chest", "value": 9.2}
 
 
-def test_good_plan_passes(facts, rules):
-    assert problems(plan(), facts, rules) == []
+def test_good_plan_passes_its_checks(facts, rules):
+    p = plan()
+    assert inspector.check_receipts(p, facts, rules) + inspector.check_plan(p, facts, rules) == []
+
+
+def test_copying_an_example_plan_is_rejected(facts, rules):
+    assert any("[COPY]" in x for x in problems(plan(), facts, rules))
 
 
 def test_bad_plan_is_rejected_for_every_kind_of_slop(facts, rules):

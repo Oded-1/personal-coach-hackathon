@@ -1,0 +1,116 @@
+{
+  "as_of": "2026-12-22",
+  "weeks_analysed": 4,
+  "facts": {
+    "F01": {
+      "name": "sets_per_week.chest",
+      "value": 9.2
+    },
+    "F02": {
+      "name": "times_per_week.chest",
+      "value": 1.5
+    },
+    "F03": {
+      "name": "sets_per_week.back",
+      "value": 12.0
+    },
+    "F04": {
+      "name": "times_per_week.back",
+      "value": 1.8
+    },
+    "F05": {
+      "name": "sets_per_week.shoulders",
+      "value": 13.2
+    },
+    "F06": {
+      "name": "times_per_week.shoulders",
+      "value": 2.5
+    },
+    "F07": {
+      "name": "sets_per_week.biceps",
+      "value": 12.8
+    },
+    "F08": {
+      "name": "times_per_week.biceps",
+      "value": 1.8
+    },
+    "F09": {
+      "name": "sets_per_week.triceps",
+      "value": 8.0
+    },
+    "F10": {
+      "name": "times_per_week.triceps",
+      "value": 0.5
+    },
+    "F11": {
+      "name": "sets_per_week.quads",
+      "value": 3.8
+    },
+    "F12": {
+      "name": "times_per_week.quads",
+      "value": 0.8
+    },
+    "F13": {
+      "name": "sets_per_week.hamstrings",
+      "value": 2.2
+    },
+    "F14": {
+      "name": "times_per_week.hamstrings",
+      "value": 0.8
+    },
+    "F15": {
+      "name": "sessions_per_week",
+      "value": 4.0
+    },
+    "F16": {
+      "name": "unmapped_exercises",
+      "value": []
+    },
+    "F17": {
+      "name": "leg_weeks_of_last_8",
+      "value": 5
+    },
+    "F18": {
+      "name": "stalled_lifts",
+      "value": [
+        "Bench Press (Barbell)"
+      ]
+    },
+    "F19": {
+      "name": "runs_per_week",
+      "value": 1.8
+    },
+    "F20": {
+      "name": "run_avg_hr",
+      "value": 169
+    },
+    "F21": {
+      "name": "run_easy_share",
+      "value": 0.12
+    },
+    "F22": {
+      "name": "bodyweight_kg",
+      "value": 71.6
+    },
+    "F23": {
+      "name": "bodyweight_change_kg_8w",
+      "value": -0.4
+    },
+    "F24": {
+      "name": "hrv_low_nights_of_last_14",
+      "value": 10
+    },
+    "F25": {
+      "name": "hrv_is_low",
+      "value": true
+    },
+    "F26": {
+      "name": "sleep_avg_h_last_14",
+      "value": 7.5
+    },
+    "F27": {
+      "name": "body_battery_max_avg_last_14",
+      "value": 81
+    }
+  }
+}

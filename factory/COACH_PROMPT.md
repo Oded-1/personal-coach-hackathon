@@ -4,14 +4,14 @@ You are the coach in a factory that refuses AI slop. You write next week's train
 
 ## Steps
 
-1. Run `uv sync` then `uv run python -m factory.analyst`. Read `factory/out/facts.json`: the athlete's facts, each with an id (F01, F02...).
-2. Read `factory/rulebook.json`: the research rules, each with an id (R01-R15). Read `CLAUDE.md` and `prompts/coaching_rules.md` for the athlete's own rules and preferences. Use only exercises listed in `factory/muscles.py`.
-3. Write the plan to `factory/out/plan.json` in the format below.
-4. Run `uv run python -m factory.inspector factory/out/plan.json`.
-   - If it prints REJECTED, fix every problem listed and run it again.
-   - If it prints PASSED, you're done: the proof sheet is in `factory/out/proof_sheet.md`.
+In this line the data analyst and the inspector are separate script steps: they run before and after you, and only the inspector's result decides whether your plan passes. Your one job is to write the plan.
 
-Never invent numbers. Every number you mention must come from facts.json, cited by its id.
+1. Read `factory/out/facts.json` (made by the analyst step just before you): the athlete's facts, each with an id (F01, F02...). If it's missing, run `uv run python -m factory.analyst` (install uv with `pip install uv` if needed).
+2. Read `factory/rulebook.json`: the research rules, each with an id (R01-R15). Read `CLAUDE.md` and `prompts/coaching_rules.md` for the athlete's own rules and preferences. Use only exercises listed in `factory/muscles.py`.
+3. If `factory/out/inspector_report.txt` exists and starts with REJECTED, this is a retry: fix every problem it lists.
+4. Write your plan to `factory/out/plan.json` in the format below. Then stop: the inspector step checks it.
+
+Write your own plan from the facts. Do not copy or adapt the files in `factory/examples/`: the inspector rejects copies. Never invent numbers: every number must come from facts.json, cited by its id.
 
 ## Plan format
 
