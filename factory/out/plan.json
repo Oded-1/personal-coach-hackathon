@@ -1,0 +1,379 @@
+{
+ "summary": "Bring legs and chest up to research volume, break the bench plateau with a rep-range change, and keep running truly easy while HRV is low. Eat more: weight dropped 0.4 kg in 8 weeks.",
+ "days": [
+  {
+   "day": "Sunday",
+   "title": "Legs A (hard)",
+   "lifts": [
+    {
+     "exercise": "Leg Press",
+     "sets": 4,
+     "reps": "8-12",
+     "weight_kg": 85
+    },
+    {
+     "exercise": "Leg Extension (Machine)",
+     "sets": 3,
+     "reps": "10-15",
+     "weight_kg": 62.5
+    },
+    {
+     "exercise": "Lying Leg Curl (Machine)",
+     "sets": 4,
+     "reps": "10-12",
+     "weight_kg": 45
+    },
+    {
+     "exercise": "Crunch (Machine)",
+     "sets": 3,
+     "reps": "10-15",
+     "weight_kg": 40
+    }
+   ],
+   "runs": []
+  },
+  {
+   "day": "Monday",
+   "title": "Push A",
+   "lifts": [
+    {
+     "exercise": "Bench Press (Barbell)",
+     "sets": 4,
+     "reps": "8-10",
+     "weight_kg": 80
+    },
+    {
+     "exercise": "Incline Bench Press (Dumbbell)",
+     "sets": 3,
+     "reps": "8-10",
+     "weight_kg": 26
+    },
+    {
+     "exercise": "Chest Fly",
+     "sets": 3,
+     "reps": "10-15",
+     "weight_kg": 65
+    },
+    {
+     "exercise": "Lateral Raise (Cable)",
+     "sets": 3,
+     "reps": "12-15",
+     "weight_kg": 10
+    },
+    {
+     "exercise": "Triceps Extension (Cable)",
+     "sets": 3,
+     "reps": "10-12",
+     "weight_kg": 30
+    }
+   ],
+   "runs": []
+  },
+  {
+   "day": "Tuesday",
+   "title": "Pull A + easy run",
+   "lifts": [
+    {
+     "exercise": "Pull Up",
+     "sets": 4,
+     "reps": "6-8",
+     "weight_kg": 12.5
+    },
+    {
+     "exercise": "T Bar Row",
+     "sets": 3,
+     "reps": "8-10",
+     "weight_kg": 47.5
+    },
+    {
+     "exercise": "Hammer Curl (Cable)",
+     "sets": 3,
+     "reps": "10-12",
+     "weight_kg": 25
+    },
+    {
+     "exercise": "Bicep Curl (Dumbbell)",
+     "sets": 3,
+     "reps": "10-12",
+     "weight_kg": 16
+    }
+   ],
+   "runs": [
+    {
+     "kind": "easy",
+     "duration_min": 35,
+     "hr_high": 145
+    }
+   ]
+  },
+  {
+   "day": "Wednesday",
+   "title": "Push B + easy run",
+   "lifts": [
+    {
+     "exercise": "Incline Bench Press (Smith Machine)",
+     "sets": 3,
+     "reps": "8-10",
+     "weight_kg": 70
+    },
+    {
+     "exercise": "Chest Press (Machine)",
+     "sets": 3,
+     "reps": "10-12",
+     "weight_kg": 55
+    },
+    {
+     "exercise": "Overhead Press (Dumbbell)",
+     "sets": 3,
+     "reps": "8-10",
+     "weight_kg": 24
+    },
+    {
+     "exercise": "Lateral Raise (Dumbbell)",
+     "sets": 3,
+     "reps": "12-15",
+     "weight_kg": 10
+    },
+    {
+     "exercise": "Triceps Dip",
+     "sets": 3,
+     "reps": "8-12",
+     "weight_kg": 7.5
+    }
+   ],
+   "runs": [
+    {
+     "kind": "easy",
+     "duration_min": 30,
+     "hr_high": 145
+    }
+   ]
+  },
+  {
+   "day": "Thursday",
+   "title": "Pull B",
+   "lifts": [
+    {
+     "exercise": "Lat Pull Down Narrow Grip",
+     "sets": 3,
+     "reps": "8-12",
+     "weight_kg": 75
+    },
+    {
+     "exercise": "Seated Row (Machine)",
+     "sets": 3,
+     "reps": "8-12",
+     "weight_kg": 85
+    },
+    {
+     "exercise": "Reverse Fly (Machine)",
+     "sets": 3,
+     "reps": "12-15",
+     "weight_kg": 37.5
+    },
+    {
+     "exercise": "Preacher curl (Plate Loaded)",
+     "sets": 3,
+     "reps": "8-12",
+     "weight_kg": 17.5
+    }
+   ],
+   "runs": []
+  },
+  {
+   "day": "Friday",
+   "title": "Legs B",
+   "lifts": [
+    {
+     "exercise": "Seated Leg Press (Machine)",
+     "sets": 3,
+     "reps": "10-15",
+     "weight_kg": 95
+    },
+    {
+     "exercise": "Leg Extension (Machine)",
+     "sets": 3,
+     "reps": "12-15",
+     "weight_kg": 60
+    },
+    {
+     "exercise": "Seated Leg Curl (Machine)",
+     "sets": 4,
+     "reps": "10-12",
+     "weight_kg": 52.5
+    },
+    {
+     "exercise": "Lying Leg Curl (Machine)",
+     "sets": 3,
+     "reps": "10-12",
+     "weight_kg": 42.5
+    }
+   ],
+   "runs": []
+  },
+  {
+   "day": "Saturday",
+   "title": "Rest",
+   "lifts": [],
+   "runs": []
+  }
+ ],
+ "nutrition": {
+  "kcal": 2900,
+  "protein_g": 130
+ },
+ "short_week": false,
+ "decisions": [
+  {
+   "id": "D1",
+   "about": "volume:quads",
+   "decision": "Quads up from 3.8 to 13 sets/week across two leg days (Sunday hard, Friday lighter).",
+   "rule_ids": [
+    "R01",
+    "R02",
+    "R15"
+   ],
+   "fact_ids": [
+    "F11",
+    "F12",
+    "F17"
+   ],
+   "quotes": {
+    "F11": 3.8
+   }
+  },
+  {
+   "id": "D2",
+   "about": "volume:hamstrings",
+   "decision": "Hamstrings up from 2.2 to 14 sets/week: the most neglected muscle.",
+   "rule_ids": [
+    "R01",
+    "R02"
+   ],
+   "fact_ids": [
+    "F13",
+    "F14"
+   ],
+   "quotes": {
+    "F13": 2.2
+   }
+  },
+  {
+   "id": "D3",
+   "about": "volume:chest",
+   "decision": "Chest up from 9.2 to 17.5 sets/week, trained twice (Mon, Wed).",
+   "rule_ids": [
+    "R01",
+    "R02"
+   ],
+   "fact_ids": [
+    "F01",
+    "F02"
+   ],
+   "quotes": {
+    "F01": 9.2
+   }
+  },
+  {
+   "id": "D4",
+   "about": "volume:triceps",
+   "decision": "Triceps get direct work twice a week instead of 0.5x.",
+   "rule_ids": [
+    "R01",
+    "R02"
+   ],
+   "fact_ids": [
+    "F09",
+    "F10"
+   ],
+   "quotes": {
+    "F10": 0.5
+   }
+  },
+  {
+   "id": "D5",
+   "about": "volume:back",
+   "decision": "Back stays in range at about 14.5 sets/week over two pull days.",
+   "rule_ids": [
+    "R01",
+    "R02"
+   ],
+   "fact_ids": [
+    "F03",
+    "F04"
+   ]
+  },
+  {
+   "id": "D6",
+   "about": "volume:shoulders",
+   "decision": "Shoulders at about 17 sets/week: side delts twice, rear delts once.",
+   "rule_ids": [
+    "R01",
+    "R02"
+   ],
+   "fact_ids": [
+    "F05",
+    "F06"
+   ]
+  },
+  {
+   "id": "D7",
+   "about": "volume:biceps",
+   "decision": "Biceps, the top priority, at about 15.5 sets/week over two pull days.",
+   "rule_ids": [
+    "R01",
+    "R02"
+   ],
+   "fact_ids": [
+    "F07",
+    "F08"
+   ]
+  },
+  {
+   "id": "D8",
+   "about": "change:Bench Press (Barbell)",
+   "decision": "Bench is stalled: switch from heavy 5-8s to 8-10s at 80 kg, add an incline Smith press, rest 3 min.",
+   "rule_ids": [
+    "R07",
+    "R05",
+    "R06"
+   ],
+   "fact_ids": [
+    "F18"
+   ]
+  },
+  {
+   "id": "D9",
+   "about": "running",
+   "decision": "Two easy runs, no tempo this week: only 12% of running was really easy (avg 169 bpm). Cap 145.",
+   "rule_ids": [
+    "R10",
+    "R11",
+    "R12"
+   ],
+   "fact_ids": [
+    "F20",
+    "F21"
+   ],
+   "quotes": {
+    "F21": 0.12
+   }
+  },
+  {
+   "id": "D10",
+   "about": "nutrition",
+   "decision": "2,900 kcal and 130 g protein (1.8 g/kg): weight went down 0.4 kg in 8 weeks, so eat more.",
+   "rule_ids": [
+    "R08",
+    "R09"
+   ],
+   "fact_ids": [
+    "F22",
+    "F23"
+   ],
+   "quotes": {
+    "F23": -0.4
+   }
+  }
+ ]
+}
