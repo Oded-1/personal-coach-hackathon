@@ -1,0 +1,92 @@
+[line]
+name = "proven-plan"
+description = "Proven plan v2: script analyst -> AI coach -> script inspector (decides) -> PR. Max 2 coach attempts, then ask a human."
+
+[trigger]
+type = "manual"
+
+[limits]
+budget_usd = "6"
+timeout = "45m"
+max_iterations = 4
+
+[[stages]]
+id = "analyst"
+agent = "proven-plan-analyst"
+max_attempts = 1
+sandbox_name = "proven-plan-{{line_run_id}}"
+
+[[stages]]
+id = "coach"
+agent = "proven-plan-coach"
+max_attempts = 1
+sandbox_name = "proven-plan-{{line_run_id}}"
+
+[[stages]]
+id = "inspector"
+agent = "proven-plan-inspector"
+max_attempts = 1
+sandbox_name = "proven-plan-{{line_run_id}}"
+
+[[stages]]
+id = "publish"
+agent = "proven-plan-publisher"
+max_attempts = 1
+sandbox_name = "proven-plan-{{line_run_id}}"
+
+[[transitions]]
+id = "start"
+from = "trigger"
+to = "analyst"
+type = "conditional"
+when = { op = "always" }
+
+[[transitions]]
+id = "facts-ready"
+from = "analyst"
+to = "coach"
+type = "conditional"
+when = { op = "eq", left = { type = "stage", path = "$.status" }, right = { type = "literal", value = "succeeded" } }
+
+[[transitions]]
+id = "plan-written"
+from = "coach"
+to = "inspector"
+type = "conditional"
+when = { op = "eq", left = { type = "stage", path = "$.status" }, right = { type = "literal", value = "succeeded" } }
+
+[[transitions]]
+id = "passed"
+from = "inspector"
+to = "publish"
+type = "conditional"
+when = { op = "eq", left = { type = "stage", path = "$.status" }, right = { type = "literal", value = "succeeded" } }
+
+[[transitions]]
+id = "rejected-retry"
+from = "inspector"
+to = "coach"
+type = "conditional"
+max_iterations = 1
+when = { op = "all", conditions = [ { op = "ne", left = { type = "stage", path = "$.status" }, right = { type = "literal", value = "succeeded" } }, { op = "falsy", operand = { type = "transition", id = "rejected-retry", path = "$.iterations.exhausted" } } ] }
+
+[[transitions]]
+id = "rejected-ask-human"
+from = "inspector"
+to = "wait"
+type = "conditional"
+when = { op = "all", conditions = [ { op = "ne", left = { type = "stage", path = "$.status" }, right = { type = "literal", value = "succeeded" } }, { op = "truthy", operand = { type = "transition", id = "rejected-retry", path = "$.iterations.exhausted" } } ] }
+
+[[transitions]]
+id = "published"
+from = "publish"
+to = "done"
+type = "conditional"
+when = { op = "eq", left = { type = "stage", path = "$.status" }, right = { type = "literal", value = "succeeded" } }
+
+[[transitions]]
+id = "human-response"
+from = "wait"
+type = "agentic"
+instructions = { type = "literal", value = "The inspector script rejected the plan twice. Stop and ask the human: show the full contents of factory/out/inspector_report.txt. Do not open a PR and never report success." }
+options = [ { name = "acknowledge-blocker", label = "Acknowledge blocker and close", to = "done" } ]

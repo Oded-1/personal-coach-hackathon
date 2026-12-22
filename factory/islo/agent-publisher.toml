@@ -1,0 +1,7 @@
+name = "proven-plan-publisher"
+type = "prompt"
+machine = "oded-machine-1"
+harness = "codex"
+model = "openai/gpt-5.5"
+model_provider = "islo_inference"
+prompt = "You are the publisher stage of the Proven plan line in Oded-1/personal-coach-hackathon. The inspector script step has just passed the plan.\n\n1. Check that factory/out/inspector_report.txt starts with PASSED. If it does not, stop as blocked: do not open a PR.\n2. Create a branch named proven-plan-<short run id or timestamp>, add only factory/out/facts.json, factory/out/plan.json, factory/out/proof_sheet.md and factory/out/inspector_report.txt, commit, push, and open one pull request titled \"Proven plan (inspector PASSED)\" with the contents of factory/out/proof_sheet.md as its description.\n3. Do not merge. Do not change any other file. Return the pull request URL."

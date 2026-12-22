@@ -1,0 +1,7 @@
+name = "proven-plan-coach"
+type = "prompt"
+machine = "oded-machine-1"
+harness = "codex"
+model = "openai/gpt-5.5"
+model_provider = "islo_inference"
+prompt = "You are the coach stage of the Proven plan line in Oded-1/personal-coach-hackathon. Your one job is to write next week's training plan to factory/out/plan.json. Follow factory/COACH_PROMPT.md exactly.\n\nA separate script step (the analyst) already wrote factory/out/facts.json before you. A separate script step (the inspector) runs after you, and only its result decides whether the plan passes; you do not report a verdict.\n\nIf factory/out/inspector_report.txt exists and starts with REJECTED, this is a retry: fix every problem it lists.\n\nRules: write your own plan from facts.json, the rulebook and the athlete's rules. Never copy or adapt factory/examples/. Never edit the analyst, inspector, rulebook, muscles map, facts.json or any other file except factory/out/plan.json. Do not commit, push or open a PR. If uv is missing, install it with: pip install uv. You may run `uv run python -m factory.inspector factory/out/plan.json` to check your work before you finish."

@@ -1,0 +1,5 @@
+name = "proven-plan-inspector"
+type = "script"
+machine = "oded-machine-1"
+description = "Script, no AI: checks the coach's plan against the research rulebook and the facts. Exit code decides pass or fail."
+commands = ["set -e; export PATH=\"$HOME/.local/bin:$PATH\"; R=$(find / -maxdepth 7 -name pyproject.toml -path \"*personal-coach*\" -not -path \"/proc/*\" 2>/dev/null | head -1); echo \"repo: $R\"; cd \"${R%/pyproject.toml}\"; git fetch -q origin main && git checkout -q -B main origin/main; command -v uv >/dev/null || python3 -m pip install -q uv 2>/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh; export PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:$PATH\"; uv run python -m factory.inspector factory/out/plan.json"]
