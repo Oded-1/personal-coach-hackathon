@@ -1,0 +1,139 @@
+{
+  "_about": "The research rulebook (R01-R15). The coach cites rule ids on its decisions. Rules with a 'check' are enforced by factory/inspector.py; the rest are cited and reviewed by the judge. 'athlete_override' records how a rule was reconciled with the athlete's own coaching_rules.md. Sources are well-known papers; verify a citation before presenting it.",
+  "rules": [
+    {
+      "id": "R01",
+      "name": "volume",
+      "rule": "For muscle growth, do about 10-20 hard sets per muscle per week.",
+      "check": {
+        "type": "weekly_sets",
+        "min": 10,
+        "max": 20
+      },
+      "source": "Schoenfeld, Ogborn & Krieger (2017), J Sports Sci: dose-response of weekly volume and hypertrophy; Baz-Valle et al. (2022), J Hum Kinet."
+    },
+    {
+      "id": "R02",
+      "name": "frequency",
+      "rule": "Train each major muscle at least twice a week.",
+      "check": {
+        "type": "weekly_frequency",
+        "min": 2
+      },
+      "source": "Schoenfeld, Ogborn & Krieger (2016), Sports Med: effects of training frequency on hypertrophy (meta-analysis).",
+      "conflicts_with": "coaching_rules.md: on a short week (5 days or fewer) drop Legs B.",
+      "athlete_override": "If the plan says short_week: true, legs (quads, hamstrings) only need 1x that week. Every other muscle still needs 2x."
+    },
+    {
+      "id": "R03",
+      "name": "rep_range",
+      "rule": "Hypertrophy happens across roughly 5-30 reps per set, as long as sets are taken close to failure.",
+      "check": {
+        "type": "rep_range",
+        "min": 5,
+        "max": 30
+      },
+      "source": "Schoenfeld et al. (2017), J Strength Cond Res: low- vs high-load training (meta-analysis)."
+    },
+    {
+      "id": "R04",
+      "name": "near_failure",
+      "rule": "Hard sets end about 0-3 reps short of failure; that's what counts as a 'hard set'.",
+      "source": "Robinson et al. (2024), Sports Med: proximity to failure and hypertrophy (meta-regression)."
+    },
+    {
+      "id": "R05",
+      "name": "overload",
+      "rule": "Progress over time: add reps within the range, then add the smallest weight jump (double progression).",
+      "source": "ACSM Position Stand (2009), Med Sci Sports Exerc: progression models in resistance training."
+    },
+    {
+      "id": "R06",
+      "name": "rest",
+      "rule": "Rest at least 2 minutes between sets of big compound lifts.",
+      "source": "Schoenfeld et al. (2016), J Strength Cond Res: longer inter-set rest periods and hypertrophy."
+    },
+    {
+      "id": "R07",
+      "name": "variation",
+      "rule": "When a lift stalls for weeks, change the stimulus (rep range or exercise variation) instead of repeating it.",
+      "source": "Kassiano et al. (2022), J Strength Cond Res: exercise variation and hypertrophy (systematic review)."
+    },
+    {
+      "id": "R08",
+      "name": "protein",
+      "rule": "Eat at least 1.6 g of protein per kg of bodyweight per day to maximise muscle gain.",
+      "check": {
+        "type": "protein_per_kg",
+        "min": 1.6
+      },
+      "source": "Morton et al. (2018), Br J Sports Med: protein supplementation and muscle gains (meta-analysis)."
+    },
+    {
+      "id": "R09",
+      "name": "surplus",
+      "rule": "To gain muscle, eat in a small surplus: aim to gain about 0.25-0.5% of bodyweight per week.",
+      "source": "Iraki et al. (2019), Sports: nutrition recommendations for bodybuilders in the off-season."
+    },
+    {
+      "id": "R10",
+      "name": "easy_share",
+      "rule": "About 80% of running time should be easy (below the first threshold).",
+      "check": {
+        "type": "easy_run_share",
+        "min": 0.7
+      },
+      "source": "Seiler (2010), Int J Sports Physiol Perform: training intensity distribution in endurance athletes."
+    },
+    {
+      "id": "R11",
+      "name": "easy_cap",
+      "rule": "Easy runs stay in zone 2: heart rate capped at the athlete's easy cap (145 bpm for this athlete).",
+      "check": {
+        "type": "easy_hr_cap",
+        "max": 145
+      },
+      "source": "Seiler (2010); athlete's own LTHR-based zones (CLAUDE.md)."
+    },
+    {
+      "id": "R12",
+      "name": "interference",
+      "rule": "Keep running away from leg days: no run on a leg day or the day before or after one.",
+      "check": {
+        "type": "run_leg_spacing"
+      },
+      "source": "Wilson et al. (2012), J Strength Cond Res: concurrent training interference (meta-analysis); athlete preference."
+    },
+    {
+      "id": "R13",
+      "name": "hrv",
+      "rule": "When HRV is below baseline AND another signal agrees (sleep under 7 h or low Body Battery), lower intensity: at most one hard (quality) run that week.",
+      "check": {
+        "type": "hrv_quality_runs",
+        "max_when_low": 1,
+        "confirm_with": {
+          "sleep_avg_h_below": 7,
+          "body_battery_max_below": 60
+        }
+      },
+      "source": "Kiviniemi et al. (2007), Eur J Appl Physiol; Javaloyes et al. (2019), Int J Sports Physiol Perform: HRV-guided training.",
+      "conflicts_with": "coaching_rules.md: don't panic over Garmin's LOW HRV status label alone.",
+      "athlete_override": "LOW HRV alone never triggers this rule; it needs short sleep or low Body Battery too."
+    },
+    {
+      "id": "R14",
+      "name": "sleep",
+      "rule": "Adults need at least 7 hours of sleep; short sleep hurts recovery and strength gains.",
+      "source": "Watson et al. (2015), AASM/SRS consensus statement, Sleep."
+    },
+    {
+      "id": "R15",
+      "name": "athlete",
+      "rule": "The athlete's hard rules: no deadlifts, Saturday is rest, at least one hard leg day a week.",
+      "check": {
+        "type": "athlete_rules"
+      },
+      "source": "Athlete's own rules (CLAUDE.md)."
+    }
+  ]
+}
