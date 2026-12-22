@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+  <title>Week · Coach</title>
+  <script>try { const t = localStorage.getItem("theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}</script>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <!-- Add to Home Screen: app icon, full screen, status bar colour -->
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/static/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <main class="page">
+    <header class="header reveal">
+      <!-- iOS-style back link: Week is now opened from Today (its tab became Food) -->
+      <a class="back-link" href="/"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Today</a>
+      <p class="eyebrow" id="source">&nbsp;</p>
+      <h1 class="large-title">Week</h1>
+    </header>
+
+    <div class="week-nav reveal" style="--i: 1">
+      <span class="range" id="range">&nbsp;</span>
+      <div class="buttons">
+        <button class="button" id="prev" type="button" aria-label="Previous week"></button>
+        <button class="button text" id="this-week" type="button">Today</button>
+        <button class="button" id="next" type="button" aria-label="Next week"></button>
+      </div>
+    </div>
+
+    <!-- Sunday → Saturday, Calendar style: tap a day to jump to it.
+         The small dot under each date: green = done, red = missed, ring = to do. -->
+    <nav class="strip" id="strip" aria-label="Days of the week"></nav>
+
+    <section class="section" id="proposal-banner" hidden>
+      <a class="card banner" href="/coach" style="color: inherit">
+        <div>
+          <div style="font-weight: 600">Your coach proposed a plan</div>
+          <p class="footnote">Review the changes and apply them on the Coach tab.</p>
+        </div>
+        <span class="button filled">Review</span>
+      </a>
+    </section>
+
+    <!-- Send this week's plan to the Garmin watch (via intervals.icu) -->
+    <section class="section reveal watch-card" style="--i: 2" id="watch-section">
+      <h2 class="section-header">On your watch</h2>
+      <div class="card">
+        <div class="row">
+          <span class="watch-state" id="watch-state">&nbsp;</span>
+        </div>
+        <div class="padded" style="padding: 4px 16px 16px">
+          <button class="button filled large" id="send-btn" type="button">Send week to Garmin</button>
+        </div>
+      </div>
+      <p class="section-footer" id="watch-footer">Runs arrive as step-by-step workouts with heart-rate targets; gym days as named workouts with your exercises. Your watch picks them up on its next sync.</p>
+    </section>
+
+    <section class="section reveal" style="--i: 3">
+      <h2 class="section-header">Planned vs done</h2>
+      <div class="card">
+        <div class="progress-rows" id="week-rows"><span class="skeleton"></span></div>
+        <div class="banner" id="upload-banner" hidden style="border-top: 0.5px solid var(--separator)">
+          <p>Some days look missed. Trained? Upload your Strong export.</p>
+          <a class="button" href="/settings">Upload</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section reveal" id="rules-section" style="--i: 3">
+      <h2 class="section-header">This week's rules</h2>
+      <div class="card"><ul class="rules" id="rules"></ul></div>
+    </section>
+
+    <div id="days"></div>
+  </main>
+
+  <script src="/static/common.js"></script>
+  <script src="/static/plan.js"></script>
+</body>
+</html>

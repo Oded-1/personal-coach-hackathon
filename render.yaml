@@ -1,0 +1,17 @@
+# Render blueprint: a free public demo of the app with fictional data (DEMO_MODE).
+# The database is rebuilt with demo data on every restart; nothing real is stored.
+services:
+  - type: web
+    name: personal-coach-demo
+    runtime: python
+    plan: free
+    buildCommand: pip install uv && uv sync --frozen
+    startCommand: uv run uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: DEMO_MODE
+        value: "true"
+      - key: SYNC_ON_START
+        value: "false"
+      - key: PYTHON_VERSION
+        value: "3.12.8"

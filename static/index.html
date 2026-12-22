@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+  <title>Today · Coach</title>
+  <!-- Apply the saved theme before anything draws (no flash of the wrong theme) -->
+  <script>try { const t = localStorage.getItem("theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}</script>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <!-- Add to Home Screen: app icon, full screen, status bar colour -->
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/static/icon-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <main class="page">
+    <header class="header reveal">
+      <p class="eyebrow" id="date-line">&nbsp;</p>
+      <!-- Title + a small "Week" button on the right (the Week tab became Food) -->
+      <div class="title-row">
+        <h1 class="large-title">Today</h1>
+        <a class="button" href="/plan" id="week-link" aria-label="This week's plan">Week</a>
+      </div>
+    </header>
+
+    <!-- Small nudges: weigh in, a new Strong export waiting in Downloads -->
+    <div id="nudges"></div>
+
+    <!-- Saturday review day, or a coach plan waiting for approval -->
+    <section class="section reveal" id="coach-banner" hidden style="--i: 1">
+      <a class="card banner" href="/coach" style="color: inherit">
+        <div>
+          <div style="font-weight: 600" id="coach-banner-title"></div>
+          <p class="footnote" id="coach-banner-text"></p>
+        </div>
+        <span class="button filled">Open</span>
+      </a>
+    </section>
+
+    <!-- 1. Today's workout: the most important thing on the page -->
+    <section class="section reveal" style="--i: 1">
+      <div class="card" id="workout">
+        <div class="workout-head">
+          <span class="skeleton" style="width: 45%; height: 26px"></span>
+          <span class="skeleton" style="width: 70%"></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Quick log: weigh-in + sync -->
+    <section class="section reveal" style="--i: 2">
+      <h2 class="section-header">Log</h2>
+      <div class="card">
+        <form id="weigh-form" class="weigh">
+          <!-- inputmode="decimal" shows the number keypad (with a dot) on phones -->
+          <input id="weight" type="number" inputmode="decimal" step="0.1" min="30" max="250"
+                 placeholder="Bodyweight" aria-label="Bodyweight in kg" required>
+          <span class="unit">kg</span>
+          <button class="button filled" type="submit">Save</button>
+        </form>
+        <div class="row">
+          <span>Garmin</span>
+          <span class="value footnote" id="sync-status">&nbsp;</span>
+          <button id="sync-btn" class="button" type="button"></button>
+        </div>
+        <button class="row row-button" id="log-workout" type="button">Log a workout from Strong…</button>
+      </div>
+      <p class="section-footer" id="weigh-footer">Weigh in each morning, before eating.</p>
+    </section>
+
+    <!-- 2b. Food today: kcal + protein vs target. Tapping the card opens the Food tab. -->
+    <section class="section reveal" style="--i: 2">
+      <h2 class="section-header">Food</h2>
+      <div class="card food-today" id="food-card" role="link" tabindex="0" aria-label="Open Food">
+        <div class="progress-rows" id="food-rows"><span class="skeleton"></span></div>
+        <div class="row food-foot">
+          <span class="footnote secondary" id="food-extra">&nbsp;</span>
+          <a class="button" href="/food?add=1" id="food-add">+ Food</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Readiness from last night -->
+    <section class="section reveal" style="--i: 3">
+      <h2 class="section-header">Readiness</h2>
+      <div class="card">
+        <div id="readiness">
+          <div class="ready-head"><span class="skeleton" style="width: 60%"></span></div>
+        </div>
+        <a class="row row-button" href="/coach?about=today" style="border-top: 0.5px solid var(--separator)">
+          <span>Ask the coach about today</span><span class="value">›</span>
+        </a>
+      </div>
+      <p class="section-footer" id="readiness-footer"></p>
+    </section>
+
+    <!-- 4. This week at a glance -->
+    <section class="section reveal" style="--i: 4">
+      <h2 class="section-header">This week</h2>
+      <div class="card">
+        <div class="progress-rows" id="week-rows"><span class="skeleton"></span></div>
+        <a class="row row-button" href="/plan" style="border-top: 0.5px solid var(--separator)">
+          <span>See the full week</span><span class="value">›</span>
+        </a>
+      </div>
+      <p class="section-footer" id="week-footer"></p>
+    </section>
+
+    <footer id="health">&nbsp;</footer>
+  </main>
+
+  <script src="/static/common.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

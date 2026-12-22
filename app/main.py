@@ -1,0 +1,1317 @@
+"""FastAPI entry point.
+
+Run it with:  uv run python -m app.main
+Then open:    http://127.0.0.1:8000
+"""
+
+import datetime
+import os
+import threading
+from contextlib import asynccontextmanager
+from datetime import date, datetime as dt, timedelta, timezone
+from pathlib import Path
+
+import httpx
+import uvicorn
+from dotenv import load_dotenv
+from fastapi import FastAPI, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.concurrency import run_in_threadpool
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ValidationError
+
+from app import (backup, bodyweight, demo, checkins, coach, db, food, fooddb, garmin, intervals, notify, plan, profile,
+                 progress, zones, readiness, strong, week)
+
+# Read settings/secrets from .env into environment variables.
+# Existing environment variables win, so .env never overrides something set on purpose.
+load_dotenv()
+
+# Paths are built from this file's location, so the app works no matter
+# which folder you start it from.
+ROOT_DIR = Path(__file__).resolve().parent.parent
+STATIC_DIR = ROOT_DIR / "static"
+
+# Don't sync on start if the last sync was this recent: restarting the app a few
+# times while coding shouldn't hammer Garmin.
+STARTUP_SYNC_MIN_GAP = timedelta(minutes=30)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Code that runs when the server starts (before `yield`) and stops (after).
+    On start: freeze this week's plan, import a newly copied-in Strong export, and sync
+    Garmin in a background thread (so the page opens instantly instead of waiting)."""
+    conn = db.connect()
+    try:
+        if demo.is_demo() and demo.seed(conn):
+            print("Demo mode: filled the database with the fictional demo athlete.")
+        plan.remember_week(conn, date.today())
+        strong.maybe_autoimport(conn, db.db_path().parent)
+    except Exception as e:                      # never block start-up over this
+        print(f"Start-up housekeeping failed: {e}")
+    finally:
+        conn.close()
+    if _should_sync_on_start():
+        threading.Thread(target=_startup_sync, daemon=True).start()
+    yield
+
+
+app = FastAPI(title="Personal Coach", lifespan=lifespan)
+
+@app.middleware("http")
+async def demo_guard(request: Request, call_next):
+    """In demo mode, refuse anything that would call Garmin, Claude or other outside services."""
+    if demo.is_demo() and demo.is_blocked(request.method, request.url.path):
+        return JSONResponse({"error": "Disabled in the public demo: this would call an outside service."}, status_code=403)
+    return await call_next(request)
+
+
+# Everything in static/ (CSS, JS, later Chart.js pages) is served under /static/...
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.exception_handler(RequestValidationError)
+async def bad_request(request: Request, exc: RequestValidationError):
+    """A request with the wrong shape (e.g. {"weight": 75} instead of {"weight_kg": 75}).
+    FastAPI's own answer is a list only a programmer reads. This one says it in words, as
+    `error` (the pages show it) and `message` (the iPhone shortcuts show it as a notification),
+    and names the fields that did arrive, which is usually the whole story."""
+    problems = []
+    for e in exc.errors():
+        field = ".".join(str(x) for x in e["loc"] if x != "body") or "body"
+        problems.append(f"{field}: {e['msg']}")
+    body = exc.body if isinstance(exc.body, dict) else None
+    got = f" Got fields: {', '.join(body) or 'none'}." if body is not None else ""
+    text = "; ".join(problems) + "." + got
+    return JSONResponse({"error": text, "message": f"Not saved: {text}", "detail": exc.errors()},
+                        status_code=422)
+
+
+@app.exception_handler(Exception)
+async def unexpected_error(request: Request, exc: Exception):
+    """Safety net: any crash in an /api route becomes a readable JSON message
+    ({"error": ...}) that the page can show, instead of a bare "Internal Server Error".
+    The full traceback still prints in the Terminal for debugging."""
+    import traceback
+    traceback.print_exception(exc)
+    return JSONResponse({"error": f"Something went wrong on the server ({exc.__class__.__name__}). "
+                                  "Check the Terminal running the app for details."}, status_code=500)
+
+
+@app.get("/")
+def index() -> FileResponse:
+    """The home page: today's workout first, then quick actions and data."""
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/plan")
+def plan_page() -> FileResponse:
+    """The whole week's plan, Sunday to Saturday."""
+    return FileResponse(STATIC_DIR / "plan.html")
+
+
+@app.get("/progress")
+def progress_page() -> FileResponse:
+    """Lift progress, stalled lifts, bodyweight and recovery trends."""
+    return FileResponse(STATIC_DIR / "progress.html")
+
+
+@app.get("/coach")
+def coach_page() -> FileResponse:
+    """Weekly review and Ask coach."""
+    return FileResponse(STATIC_DIR / "coach.html")
+
+
+@app.get("/settings")
+def settings_page() -> FileResponse:
+    """Theme, Strong import and Garmin sync."""
+    return FileResponse(STATIC_DIR / "settings.html")
+
+
+@app.get("/food")
+def food_page() -> FileResponse:
+    """The Food tab: log meals, scan barcodes, photo a plate."""
+    return FileResponse(STATIC_DIR / "food.html")
+
+
+@app.get("/api/health")
+def health() -> dict[str, str]:
+    """Tiny 'are you alive?' check. Handy for testing and debugging."""
+    return {"status": "ok"}
+
+
+# Only one sync at a time: double-clicking Sync shouldn't double the Garmin calls.
+_sync_lock = threading.Lock()
+
+
+@app.post("/api/sync")
+def sync_garmin():
+    """Pull new Garmin data. A plain `def` (not async) on purpose: FastAPI runs it
+    in a worker thread, so the slow network calls don't freeze the rest of the app."""
+    if not _sync_lock.acquire(blocking=False):
+        return JSONResponse({"error": "A sync is already running."}, status_code=409)
+    try:
+        result = garmin.run_sync()
+        return {**result, "last_synced": _last_synced()}
+    except garmin.GarminAuthError as e:
+        return JSONResponse({"error": str(e)}, status_code=401)
+    except garmin.GarminRateLimited as e:
+        return JSONResponse({"error": str(e)}, status_code=429)
+    except garmin.GarminError as e:
+        return JSONResponse({"error": str(e)}, status_code=502)
+    except httpx.HTTPError:
+        return JSONResponse({"error": "Couldn't reach Garmin. Check your internet."}, status_code=502)
+    finally:
+        _sync_lock.release()
+
+
+AUTO_SYNC_AFTER = timedelta(hours=2)
+
+
+@app.post("/api/sync/auto")
+def sync_auto():
+    """Called when you open the app: sync in the background if the last sync is over
+    2 hours old. About 4 Garmin requests, so it stays well clear of "hammering"."""
+    last = _last_synced()
+    stale = last is None or dt.now(timezone.utc) - dt.fromisoformat(last) > AUTO_SYNC_AFTER
+    if not stale or not os.getenv("GARMIN_API_KEY") or _sync_lock.locked():
+        return {"started": False, "last_synced": last}
+    threading.Thread(target=_startup_sync, daemon=True).start()
+    return {"started": True, "last_synced": last}
+
+
+@app.get("/api/sync")
+def sync_status():
+    """When Garmin was last synced, and whether a sync is running right now."""
+    return {"last_synced": _last_synced(), "running": _sync_lock.locked()}
+
+
+def _last_synced() -> str | None:
+    conn = db.connect()
+    try:
+        return conn.execute("SELECT MAX(last_run_at) FROM sync_state").fetchone()[0]
+    finally:
+        conn.close()
+
+
+def _should_sync_on_start() -> bool:
+    if not _is_true(os.getenv("SYNC_ON_START", "true")) or not os.getenv("GARMIN_API_KEY"):
+        return False
+    last = _last_synced()
+    return last is None or dt.now(timezone.utc) - dt.fromisoformat(last) > STARTUP_SYNC_MIN_GAP
+
+
+def _startup_sync() -> None:
+    if not _sync_lock.acquire(blocking=False):
+        return
+    try:
+        result = garmin.run_sync()
+        print(f"Startup sync: {result['counts']}")
+    except (garmin.GarminError, httpx.HTTPError) as e:
+        # Never crash the app over a failed sync; the Sync button can retry.
+        print(f"Startup sync failed: {e}")
+    finally:
+        _sync_lock.release()
+
+
+# --- plan -----------------------------------------------------------------------
+
+@app.get("/api/today")
+def get_today():
+    """Today's planned workout (from this week's plan)."""
+    conn = db.connect()
+    try:
+        plan.remember_week(conn, date.today())       # freeze the week's plan once it starts
+        return plan.today_view(conn, date.today())
+    finally:
+        conn.close()
+
+
+@app.get("/api/plan")
+def get_plan(day: date | None = None):
+    """The plan for the week containing `day` (default: this week).
+    e.g. /api/plan?day=2026-12-06 for next week."""
+    conn = db.connect()
+    try:
+        return plan.week_view(plan.get_week(conn, day or date.today()), date.today())
+    finally:
+        conn.close()
+
+
+@app.post("/api/plan")
+async def save_plan(request: Request):
+    """Save a full week's plan (JSON in the shape of plan.WeekPlan).
+    The coach will use this in milestone 6. Anything that doesn't match the shape
+    is rejected with the exact field that's wrong, and nothing is saved."""
+    try:
+        new_plan = plan.WeekPlan.model_validate_json(await request.body())
+    except ValidationError as e:
+        problems = [f"{'.'.join(str(p) for p in err['loc'])}: {err['msg']}" for err in e.errors()]
+        return JSONResponse({"error": "Plan doesn't match the expected shape.", "problems": problems},
+                            status_code=400)
+    conn = db.connect()
+    try:
+        plan.save_plan(conn, new_plan)
+        return plan.week_view(new_plan, date.today())
+    finally:
+        conn.close()
+
+
+# --- readiness, this week, progress ------------------------------------------------
+
+@app.get("/api/readiness")
+def get_readiness():
+    """Today's call (train / lighter / rest) from last night's numbers."""
+    conn = db.connect()
+    try:
+        today = date.today()
+        todays_plan = plan.today_view(conn, today)["day"]
+        rest_day = not todays_plan["lifts"] and not todays_plan["runs"]
+        return readiness.today_readiness(conn, today, rest_day=rest_day)
+    finally:
+        conn.close()
+
+
+@app.get("/api/week-summary")
+def get_week_summary(day: date | None = None):
+    """Planned vs done for the week containing `day` (default: this week)."""
+    conn = db.connect()
+    try:
+        return week.week_summary(conn, day or date.today(), date.today())
+    finally:
+        conn.close()
+
+
+@app.get("/api/recovery")
+def get_recovery(days: int = 30):
+    """Night-by-night sleep, HRV and resting HR."""
+    conn = db.connect()
+    try:
+        return week.recovery_trend(conn, date.today(), days=max(7, min(days, 365)))
+    finally:
+        conn.close()
+
+
+@app.get("/api/progress/exercises")
+def get_exercises():
+    conn = db.connect()
+    try:
+        return progress.exercises(conn)
+    finally:
+        conn.close()
+
+
+@app.get("/api/progress/lift")
+def get_lift_progress(exercise: str, days: int = 180):
+    """Best set per session for one exercise, oldest first."""
+    conn = db.connect()
+    try:
+        since = date.today() - timedelta(days=max(7, min(days, 3650)))
+        return {"exercise": exercise, "sessions": progress.best_sets(conn, exercise, since)}
+    finally:
+        conn.close()
+
+
+@app.get("/api/progress/stalled")
+def get_stalled():
+    conn = db.connect()
+    try:
+        return progress.stalled_lifts(conn, date.today())
+    finally:
+        conn.close()
+
+
+class ProgressStart(BaseModel):
+    start: date | None = None      # None = count all history
+
+
+@app.post("/api/progress/start")
+def set_progress_start(body: ProgressStart):
+    """Lift progress (charts, PRs, stalled lifts, the coach's view) only counts sets from this date."""
+    conn = db.connect()
+    try:
+        day = progress.set_start_date(conn, body.start)
+        return {"progress_from": day.isoformat() if day else None}
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    finally:
+        conn.close()
+
+
+# --- watch (intervals.icu → Garmin) and runs -------------------------------------------------
+
+def _intervals_error(e: Exception) -> JSONResponse:
+    if isinstance(e, intervals.IntervalsError):
+        return JSONResponse({"error": str(e)}, status_code=400)
+    return JSONResponse({"error": "Couldn't reach intervals.icu. Check your internet."}, status_code=502)
+
+
+@app.get("/api/watch/status")
+def watch_status(day: date | None = None):
+    conn = db.connect()
+    try:
+        return intervals.status(conn, day or date.today(), date.today())
+    finally:
+        conn.close()
+
+
+@app.post("/api/watch/test")
+def watch_test():
+    """Read-only check of the intervals.icu key and its Garmin connection."""
+    try:
+        return intervals.test_connection()
+    except (intervals.IntervalsError, httpx.HTTPError) as e:
+        return _intervals_error(e)
+
+
+@app.post("/api/watch/send")
+def watch_send(day: date | None = None):
+    """Send the week containing `day` (default: this week) to intervals.icu → Garmin.
+    Only ever runs from a button click: it writes to an outside service."""
+    conn = db.connect()
+    try:
+        return intervals.send_week(conn, day or date.today(), date.today())
+    except (intervals.IntervalsError, httpx.HTTPError) as e:
+        return _intervals_error(e)
+    finally:
+        conn.close()
+
+
+@app.get("/api/watch/previews")
+def watch_previews(day: date | None = None):
+    """Each run's workout text, for the "Copy workout" fallback."""
+    conn = db.connect()
+    try:
+        return intervals.previews(conn, day or date.today())
+    finally:
+        conn.close()
+
+
+class MaxHr(BaseModel):
+    max_hr: int
+
+
+@app.post("/api/settings/max-hr")
+def save_max_hr(body: MaxHr):
+    conn = db.connect()
+    try:
+        return {"max_hr": intervals.set_max_hr(conn, body.max_hr)}
+    except intervals.IntervalsError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    finally:
+        conn.close()
+
+
+class Lthr(BaseModel):
+    lthr: int
+
+
+@app.post("/api/settings/lthr")
+def save_lthr(body: Lthr):
+    """Threshold heart rate: the base of every heart-rate zone (app/zones.py)."""
+    conn = db.connect()
+    try:
+        return {"lthr": zones.set_lthr(conn, body.lthr)}
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    finally:
+        conn.close()
+
+
+@app.get("/api/zones")
+def get_zones():
+    """Your heart-rate zones (% of LTHR, Garmin's edges) in % and bpm."""
+    conn = db.connect()
+    try:
+        t = zones.lthr(conn)
+        return {"lthr": t, "max_hr": intervals.max_hr(conn), "zones": zones.table(t)}
+    finally:
+        conn.close()
+
+
+@app.get("/api/runs")
+def get_runs(days: int = 90):
+    """Runs with zones, cadence, efficiency and how they compare to the plan."""
+    conn = db.connect()
+    try:
+        today = date.today()
+        return week.run_details(conn, today - timedelta(days=max(7, min(days, 365)) - 1), today)
+    finally:
+        conn.close()
+
+
+# --- coach ---------------------------------------------------------------------------
+# The coach only ever runs from these POST routes, i.e. from a button click.
+
+class Question(BaseModel):
+    question: str
+
+
+def _coach_error(e: coach.CoachError, status: int = 400) -> JSONResponse:
+    return JSONResponse({"error": str(e)}, status_code=status)
+
+
+@app.get("/api/coach/status")
+def coach_status():
+    """Is the coach ready, how fresh is the data, is it Saturday, is something running."""
+    conn = db.connect()
+    try:
+        today = date.today()
+        pending = conn.execute("SELECT id, kind, plan_week FROM coach_runs WHERE plan_status = 'proposed' "
+                               "ORDER BY id DESC LIMIT 1").fetchone()
+        return {
+            **coach.coach_available(),
+            "freshness": coach.freshness(conn, today),
+            "is_saturday": today.weekday() == 5,
+            "running": coach.running_run(conn),
+            "pending_plan": dict(pending) if pending else None,
+        }
+    finally:
+        conn.close()
+
+
+@app.post("/api/coach/review")
+def coach_review():
+    try:
+        return {"id": coach.start("review")}
+    except coach.CoachError as e:
+        return _coach_error(e, 409)
+
+
+@app.post("/api/coach/ask")
+def coach_ask(q: Question):
+    question = q.question.strip()
+    if not question:
+        return JSONResponse({"error": "Type a question first."}, status_code=400)
+    try:
+        return {"id": coach.start("ask", question[:2000])}
+    except coach.CoachError as e:
+        return _coach_error(e, 409)
+
+
+@app.get("/api/coach/runs")
+def coach_runs(limit: int = 30):
+    conn = db.connect()
+    try:
+        coach.running_run(conn)        # tidies up runs cut off by a restart
+        return coach.list_runs(conn, date.today(), limit=max(1, min(limit, 100)))
+    finally:
+        conn.close()
+
+
+@app.get("/api/coach/runs/{run_id}")
+def coach_run(run_id: int):
+    conn = db.connect()
+    try:
+        run = coach.get_run(conn, run_id, date.today())
+        return run if run else JSONResponse({"error": "No such coach answer."}, status_code=404)
+    finally:
+        conn.close()
+
+
+@app.post("/api/coach/runs/{run_id}/apply")
+def coach_apply(run_id: int):
+    """Apply a proposed plan. If "send to Garmin automatically" is on in Settings,
+    the plan's week is sent to the watch right away."""
+    conn = db.connect()
+    try:
+        week_view = coach.apply_plan(conn, run_id, date.today())
+        sent = None
+        if profile.get(conn).auto_send_garmin and intervals.api_key():
+            try:
+                sent = intervals.send_week(conn, date.fromisoformat(week_view["week_start"]), date.today())
+            except (intervals.IntervalsError, httpx.HTTPError) as e:
+                sent = {"error": str(e) if isinstance(e, intervals.IntervalsError) else "Couldn't reach intervals.icu."}
+        return {**week_view, "garmin": sent}
+    except coach.CoachError as e:
+        return _coach_error(e)
+    finally:
+        conn.close()
+
+
+@app.post("/api/coach/runs/{run_id}/dismiss")
+def coach_dismiss(run_id: int):
+    conn = db.connect()
+    try:
+        coach.dismiss_plan(conn, run_id)
+        return {"ok": True}
+    finally:
+        conn.close()
+
+
+# --- bodyweight ----------------------------------------------------------------
+
+class WeighIn(BaseModel):
+    """The JSON body the weigh-in button sends: {"weight_kg": 72.4}.
+    FastAPI checks it for us: a missing or non-number weight gets an automatic
+    422 error before our code even runs. `date` is optional (defaults to today)."""
+    weight_kg: float
+    # Spelled datetime.date (not just `date`) because the field itself is named
+    # `date`; inside this class, a bare `date` would mean the field, not the type.
+    date: datetime.date | None = None
+
+
+@app.get("/api/bodyweight")
+def get_bodyweight(days: int = 30):
+    conn = db.connect()
+    try:
+        return bodyweight.recent(conn, days=days)
+    finally:
+        conn.close()
+
+
+@app.post("/api/bodyweight")
+def post_bodyweight(weigh_in: WeighIn):
+    conn = db.connect()
+    try:
+        saved = bodyweight.log_weight(conn, weigh_in.weight_kg, weigh_in.date)
+        # `message`: shown as a notification by the iPhone weigh-in shortcut (docs/phone-shortcuts.md).
+        return {"saved": saved, **bodyweight.recent(conn), "message": f"Weighed in: {weigh_in.weight_kg:g} kg"}
+    except bodyweight.BodyweightError as e:
+        return JSONResponse({"error": str(e), "message": f"Not saved: {e}"}, status_code=400)
+    finally:
+        conn.close()
+
+
+@app.delete("/api/bodyweight/{day}")
+def delete_bodyweight(day: date):
+    conn = db.connect()
+    try:
+        if not bodyweight.delete_weight(conn, day):
+            return JSONResponse({"error": f"No weigh-in on {day}."}, status_code=404)
+        return bodyweight.recent(conn)
+    finally:
+        conn.close()
+
+
+# --- Strong import ---------------------------------------------------------------
+
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB: years of Strong history is well under 1 MB
+
+
+def _strong_status(conn) -> dict:
+    row = conn.execute(
+        "SELECT COUNT(*) AS sets, COUNT(DISTINCT workout_start) AS workouts, MAX(date) AS last_workout "
+        "FROM strong_sets"
+    ).fetchone()
+    notes = conn.execute("SELECT COUNT(*) FROM strong_notes").fetchone()[0]
+    # imported_at = last full export (the Downloads check compares with it);
+    # updated = newest Strong data of any kind, including a workout shared from the phone.
+    return {**dict(row), "notes": notes, "imported_at": db.kv_get(conn, "strong_imported_at"),
+            "updated": strong.last_updated(conn)}
+
+
+def _download_info(conn) -> dict | None:
+    """The newest strong_workouts*.csv in ~/Downloads, and whether it's newer than the last import."""
+    path = strong.newest_download()
+    if not path:
+        return None
+    modified = dt.fromtimestamp(path.stat().st_mtime).astimezone()
+    imported = db.kv_get(conn, "strong_imported_at")
+    return {"name": path.name, "modified_at": modified.isoformat(timespec="seconds"),
+            "newer_than_import": imported is None or modified > dt.fromisoformat(imported)}
+
+
+@app.get("/api/strong")
+def get_strong_status():
+    conn = db.connect()
+    try:
+        auto = strong.maybe_autoimport(conn, db.db_path().parent)   # picks up a copied-in export
+        start = progress.start_date(conn)
+        return {**_strong_status(conn), "auto_imported": auto, "download": _download_info(conn),
+                "progress_from": start.isoformat() if start else None}
+    finally:
+        conn.close()
+
+
+def _import_csv_bytes(conn, body: bytes) -> dict:
+    """Full export → DB. Written to a temp file first and only swapped in if it parses,
+    so a wrong file can't clobber a good export."""
+    data_dir = db.db_path().parent
+    data_dir.mkdir(parents=True, exist_ok=True)
+    tmp_path = data_dir / "strong_upload.tmp.csv"
+    tmp_path.write_bytes(body)
+    try:
+        sets = strong.parse_strong_csv(tmp_path)
+        notes = strong.parse_strong_notes(tmp_path) if strong.csv_has_notes(tmp_path) else None
+    except (KeyError, ValueError, UnicodeDecodeError):
+        # KeyError = a Strong column is missing (wrong file); ValueError = a bad number.
+        tmp_path.unlink(missing_ok=True)
+        raise strong.StrongTextError("That doesn't look like a Strong export. In Strong: Settings → Export Data.")
+    if not sets:
+        tmp_path.unlink(missing_ok=True)
+        raise strong.StrongTextError("The file has no sets in it.")
+    tmp_path.replace(data_dir / "strong_workouts.csv")  # swap in the new export
+    strong.import_sets(conn, sets, notes)
+    db.kv_set(conn, "strong_imported_at", db.now_iso())
+    strong.mark_updated(conn, "export")
+    strong.remember_file(conn, data_dir / "strong_workouts.csv")   # so auto-import won't redo it
+    return {"kind": "export", "sets": len(sets), "workouts": len({s["workout_start"] for s in sets}),
+            "notes": len(notes) if notes is not None else None}
+
+
+@app.post("/api/strong/import")
+async def import_strong(request: Request):
+    """Upload from Strong: a full CSV export, or one workout's shared text (.txt).
+    The kind is detected from the content.
+
+    `async def` here (unlike /api/sync) because reading the uploaded body is an
+    async operation in FastAPI. The import itself takes milliseconds.
+    """
+    body = await request.body()
+    if not body:
+        return JSONResponse({"error": "No file received."}, status_code=400)
+    if len(body) > MAX_UPLOAD_BYTES:
+        return JSONResponse({"error": "File is too big for a Strong export."}, status_code=413)
+    text = body.decode("utf-8-sig", errors="replace")
+    conn = db.connect()
+    try:
+        if strong.looks_like_csv(text):
+            result = _import_csv_bytes(conn, body)
+        else:
+            try:
+                parsed = strong.parse_strong_text(text)
+            except strong.StrongTextError:
+                raise strong.StrongTextError("That's not a Strong export (Settings → Export Data) or a workout "
+                                             "shared from Strong as text.")
+            result = strong.import_workout(conn, parsed)
+        return {**_strong_status(conn), "result": result}
+    except strong.StrongTextError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    finally:
+        conn.close()
+
+
+class WorkoutText(BaseModel):
+    text: str
+
+
+@app.post("/api/strong/preview")
+def preview_workout(body: WorkoutText):
+    """Read pasted workout text without saving: what will be added."""
+    try:
+        return strong.summarize(strong.parse_strong_text(body.text))
+    except strong.StrongTextError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+
+
+@app.post("/api/strong/workout")
+def save_workout(body: WorkoutText):
+    """Save one workout shared from Strong. Used by the paste sheet in Settings and by the
+    iPhone share-sheet shortcut (docs/phone-shortcuts.md), which shows `message` as a
+    notification, so every answer, good or bad, has one."""
+    conn = db.connect()
+    try:
+        r = strong.import_workout(conn, strong.parse_strong_text(body.text))
+        when = date.fromisoformat(r["date"]).strftime("%a %-d %b")
+        r["message"] = (f"{'Updated' if r['replaced'] else 'Saved'} {r['name']} ({when}): "
+                        f"{r['sets']} sets, {r['exercises']} exercises")
+        return r
+    except strong.StrongTextError as e:
+        return JSONResponse({"error": str(e), "message": f"Not saved: {e}"}, status_code=400)
+    finally:
+        conn.close()
+
+
+@app.post("/api/strong/import-download")
+def import_download():
+    """Import the newest Strong export in ~/Downloads (AirDropped from your phone)."""
+    path = strong.newest_download()
+    if not path:
+        return JSONResponse({"error": "No strong_workouts…csv in your Downloads folder."}, status_code=404)
+    conn = db.connect()
+    try:
+        return {**_strong_status(conn), "result": _import_csv_bytes(conn, path.read_bytes()), "file": path.name}
+    except strong.StrongTextError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    finally:
+        conn.close()
+
+
+# --- food (docs/food.md) ------------------------------------------------------------------------
+
+MAX_IMAGE_BYTES = 8 * 1024 * 1024    # photos are resized in the browser to ~200 KB; 8 MB is plenty
+
+
+def _food_error(e: Exception, status: int = 400) -> JSONResponse:
+    return JSONResponse({"error": str(e)}, status_code=status)
+
+
+def _food_ai():
+    """app/food_ai.py (the Gemini calls), imported when first needed: the app starts even if
+    Gemini isn't set up, and tests can swap in a fake module through sys.modules."""
+    import importlib
+    return importlib.import_module("app.food_ai")
+
+
+async def _image_body(request: Request) -> bytes | JSONResponse:
+    """Raw image bytes from the request body (no multipart form: one less dependency)."""
+    body = await request.body()
+    if not body:
+        return _food_error("No image received.")
+    if len(body) > MAX_IMAGE_BYTES:
+        return _food_error("That image is too big (max 8 MB).", 413)
+    return body
+
+
+class NewFoodEntry(BaseModel):
+    """One thing to log. With food_id + grams the server computes the macros;
+    without a food, name + kcal + protein are needed (food.create_entries checks)."""
+    date: datetime.date | None = None     # see WeighIn for why it's spelled datetime.date
+    meal: str | None = None
+    food_id: int | None = None
+    name: str | None = None
+    grams: float | None = None
+    kcal: float | None = None
+    protein: float | None = None
+    carbs: float | None = None
+    fat: float | None = None
+    source: str
+
+
+class NewFoodEntries(BaseModel):
+    entries: list[NewFoodEntry]
+
+
+class FoodEntryPatch(BaseModel):
+    grams: float | None = None
+    meal: str | None = None
+    name: str | None = None
+    kcal: float | None = None
+    protein: float | None = None
+    carbs: float | None = None
+    fat: float | None = None
+    date: datetime.date | None = None
+
+
+class FoodCopy(BaseModel):
+    entry_ids: list[int]
+    to_date: datetime.date
+    meal: str | None = None
+
+
+class NewFood(BaseModel):
+    name: str
+    barcode: str | None = None
+    brand: str | None = None
+    kcal: float
+    protein: float
+    carbs: float = 0
+    fat: float = 0
+    serving_g: float | None = None
+    source: str = "custom"
+
+
+@app.get("/api/food/day")
+def food_day(day: str | None = Query(None, alias="date")):
+    conn = db.connect()
+    try:
+        return food.day(conn, day)
+    except food.FoodError as e:
+        return _food_error(e)
+    finally:
+        conn.close()
+
+
+@app.post("/api/food/entries")
+def food_add(body: NewFoodEntries):
+    conn = db.connect()
+    try:
+        items = [{k: (v.isoformat() if k == "date" and v else v) for k, v in e.model_dump().items()}
+                 for e in body.entries]
+        created = food.create_entries(conn, items)
+        return {"created": created, "day": food.day(conn, created[0]["date"])}
+    except food.FoodError as e:
+        return _food_error(e)
+    finally:
+        conn.close()
+
+
+@app.patch("/api/food/entries/{entry_id}")
+def food_edit(entry_id: int, body: FoodEntryPatch):
+    conn = db.connect()
+    try:
+        # exclude_unset: only the fields the page actually sent count as changes.
+        changes = body.model_dump(exclude_unset=True)
+        if changes.get("date"):
+            changes["date"] = changes["date"].isoformat()
+        entry = food.patch_entry(conn, entry_id, changes)
+        if not entry:
+            return _food_error("No such food entry.", 404)
+        return {"entry": entry, "day": food.day(conn, entry["date"])}
+    except food.FoodError as e:
+        return _food_error(e)
+    finally:
+        conn.close()
+
+
+@app.delete("/api/food/entries/{entry_id}")
+def food_delete(entry_id: int):
+    conn = db.connect()
+    try:
+        entry = food.delete_entry(conn, entry_id)
+        if not entry:
+            return _food_error("No such food entry.", 404)
+        return {"day": food.day(conn, entry["date"])}
+    finally:
+        conn.close()
+
+
+@app.post("/api/food/copy")
+def food_copy(body: FoodCopy):
+    conn = db.connect()
+    try:
+        created = food.copy_entries(conn, body.entry_ids, body.to_date.isoformat(), body.meal)
+        return {"created": created, "day": food.day(conn, body.to_date.isoformat())}
+    except food.FoodError as e:
+        return _food_error(e)
+    finally:
+        conn.close()
+
+
+@app.get("/api/food/recent")
+def food_recent(limit: int = 12):
+    conn = db.connect()
+    try:
+        return food.recent(conn, limit=limit)
+    finally:
+        conn.close()
+
+
+@app.get("/api/food/search")
+def food_search(q: str = "", limit: int = 20):
+    conn = db.connect()
+    try:
+        return fooddb.search(conn, q, max(1, min(limit, 100)))
+    finally:
+        conn.close()
+
+
+@app.get("/api/food/foods/{food_id}")
+def food_get(food_id: int):
+    conn = db.connect()
+    try:
+        f = fooddb.get_food(conn, food_id)
+        return f if f else _food_error("No such food.", 404)
+    finally:
+        conn.close()
+
+
+@app.post("/api/food/foods")
+def food_create(body: NewFood):
+    if body.source not in ("label", "custom"):
+        return _food_error('source must be "label" or "custom".')
+    conn = db.connect()
+    try:
+        return fooddb.create_food(conn, body.model_dump(), source=body.source)
+    except fooddb.FoodExists as e:
+        return JSONResponse({"error": str(e), "food": e.food}, status_code=409)
+    except fooddb.FoodDBError as e:
+        return _food_error(e)
+    finally:
+        conn.close()
+
+
+@app.get("/api/food/barcode/{code}")
+def food_barcode(code: str, off: bool = True):
+    """My foods first, then Open Food Facts. A plain `def`: the OFF call is slow network
+    work, so FastAPI runs it in a worker thread. off=false: my foods only (the app asks
+    OFF from the phone, since the IPv6-only server can't reach it)."""
+    # The check digit catches a misread code before we ask anyone about it.
+    if not _food_ai().ean_ok(code):
+        return _food_error("That isn't a valid barcode (8, 12 or 13 digits with a correct check digit).")
+    conn = db.connect()
+    try:
+        return fooddb.find_barcode(conn, code, ask_off=off)
+    except fooddb.FoodDBError as e:
+        return _food_error(e, 502)
+    finally:
+        conn.close()
+
+
+@app.post("/api/food/barcode/{code}/off")
+async def food_barcode_off(code: str, request: Request):
+    """The phone looked the barcode up on Open Food Facts; save the product it found.
+    Body: OFF's `product` object (or null when OFF had nothing)."""
+    if not _food_ai().ean_ok(code):
+        return _food_error("That isn't a valid barcode (8, 12 or 13 digits with a correct check digit).")
+    try:
+        product = await request.json()
+    except ValueError:
+        return _food_error("Send Open Food Facts' product as JSON.")
+    conn = db.connect()
+    try:
+        return fooddb.save_off_product(conn, code, product)
+    except fooddb.FoodDBError as e:
+        return _food_error(e)
+    finally:
+        conn.close()
+
+
+@app.post("/api/food/label")
+async def food_label(request: Request):
+    """Photo of a nutrition label → per-100 g values to check and save (nothing saved here)."""
+    body = await _image_body(request)
+    if isinstance(body, JSONResponse):
+        return body
+    ai = _food_ai()
+    try:
+        # The Gemini call blocks for seconds: run it in a thread so other requests keep flowing.
+        label = await run_in_threadpool(ai.read_label, body)
+    except ai.FoodAIError as e:
+        return _food_error(e, 502)
+    return {**label, "per": "100g"}
+
+
+@app.post("/api/food/photo")
+async def food_photo(request: Request, hint: str | None = None):
+    """Photo of a plate → items. Each item is matched to a real food when the match is
+    confident (numbers from the database, source "db"); otherwise the AI's own per-100 g
+    estimate is kept (source "ai") so I know to double-check it."""
+    import time
+    started = time.monotonic()
+    body = await _image_body(request)
+    if isinstance(body, JSONResponse):
+        return body
+    ai = _food_ai()
+    try:
+        items = await run_in_threadpool(ai.analyze_meal, body, (hint or "").strip() or None)
+    except ai.FoodAIError as e:
+        return _food_error(e, 502)
+    conn = db.connect()
+    try:
+        out = fooddb.resolve_items(conn, items)
+    finally:
+        conn.close()
+    return {"items": out, "seconds": round(time.monotonic() - started, 1)}
+
+
+MAX_AUDIO_BYTES = 8 * 1024 * 1024    # a minute of iPhone AAC is ~0.5 MB
+
+
+@app.post("/api/food/voice")
+async def food_voice(request: Request):
+    """What I ate, said out loud (raw audio body) or typed (JSON {"text": ...}) → items,
+    matched first to my own foods, then the food DB (fooddb.resolve_items)."""
+    import time
+    started = time.monotonic()
+    audio, text = None, None
+    if request.headers.get("content-type", "").startswith("application/json"):
+        try:
+            text = str((await request.json()).get("text") or "").strip()
+        except ValueError:
+            return _food_error("Bad request.")
+        if not text:
+            return _food_error("Type what you ate first.")
+    else:
+        audio = await request.body()
+        if not audio:
+            return _food_error("No recording received.")
+        if len(audio) > MAX_AUDIO_BYTES:
+            return _food_error("That recording is too long. Keep it under a minute.", 413)
+    conn = db.connect()
+    try:
+        mine = fooddb.my_foods(conn)
+    finally:
+        conn.close()
+    ai = _food_ai()
+    try:
+        parsed = await run_in_threadpool(ai.parse_spoken_meal, audio, text, mine)
+    except ai.FoodAIError as e:
+        return _food_error(e, 502)
+    conn = db.connect()
+    try:
+        items = fooddb.resolve_items(conn, parsed["items"], mine)
+    finally:
+        conn.close()
+    return {"transcript": parsed["transcript"], "meal": parsed.get("meal"), "items": items,
+            "seconds": round(time.monotonic() - started, 1)}
+
+
+@app.post("/api/food/barcode-photo")
+async def food_barcode_photo(request: Request):
+    """Fallback when live scanning fails: read the digits under the barcode from a photo."""
+    body = await _image_body(request)
+    if isinstance(body, JSONResponse):
+        return body
+    ai = _food_ai()
+    try:
+        code = await run_in_threadpool(ai.read_barcode, body)
+    except ai.FoodAIError as e:
+        return _food_error(e, 502)
+    if not code:
+        return _food_error("Couldn't read a barcode in that photo. Try closer, with the digits in focus.", 404)
+    return {"code": code}
+
+
+@app.get("/api/food/history")
+def food_history(days: int = 28):
+    conn = db.connect()
+    try:
+        return food.history(conn, days=days)
+    finally:
+        conn.close()
+
+
+# --- check-ins: did I do today's workout? -------------------------------------------------------
+
+class Checkin(BaseModel):
+    status: str
+    reason: str | None = None
+    note: str | None = None
+    date: datetime.date | None = None     # see WeighIn for why it's spelled datetime.date
+
+
+@app.post("/api/checkin")
+def post_checkin(body: Checkin):
+    conn = db.connect()
+    try:
+        return checkins.set_checkin(conn, body.date or date.today(), body.status, body.reason, body.note)
+    except checkins.CheckinError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    finally:
+        conn.close()
+
+
+@app.delete("/api/checkin/{day}")
+def delete_checkin(day: date):
+    conn = db.connect()
+    try:
+        checkins.clear_checkin(conn, day)
+        return {"ok": True}
+    finally:
+        conn.close()
+
+
+@app.get("/api/today/log")
+def today_log():
+    """What actually happened today: your check-in, the Strong workout with PRs, and runs
+    from Garmin (so the Today card can tick off the planned run)."""
+    conn = db.connect()
+    try:
+        today = date.today()
+        strong.maybe_autoimport(conn, db.db_path().parent)
+        runs = [{k: r[k] for k in ("km", "minutes", "pace", "avg_hr", "too_hard")}
+                for r in week.run_details(conn, today, today)]
+        return {"checkin": checkins.between(conn, today, today).get(today.isoformat()),
+                "workout": progress.workout_summary(conn, today), "runs": runs}
+    finally:
+        conn.close()
+
+
+@app.get("/api/progress/prs")
+def get_prs(days: int = 28):
+    conn = db.connect()
+    try:
+        today = date.today()
+        return progress.personal_records(conn, today - timedelta(days=max(1, min(days, 3650)) - 1), today)
+    finally:
+        conn.close()
+
+
+# --- profile, backup, phone access ---------------------------------------------------------------
+
+@app.get("/api/profile")
+def get_profile():
+    conn = db.connect()
+    try:
+        return profile.get(conn).model_dump()
+    finally:
+        conn.close()
+
+
+@app.post("/api/profile")
+async def save_profile(request: Request):
+    try:
+        changes = await request.json()
+    except ValueError:
+        return JSONResponse({"error": "Send the profile as JSON."}, status_code=400)
+    conn = db.connect()
+    try:
+        return profile.save(conn, changes if isinstance(changes, dict) else {}).model_dump()
+    except profile.ProfileError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    finally:
+        conn.close()
+
+
+@app.get("/api/backup")
+def download_backup():
+    """Download a copy of your whole database. sqlite3's backup() makes a consistent copy
+    even while the app is using the DB. Remembered, so Settings can say when you last
+    kept a copy off the server."""
+    import tempfile
+    out = Path(tempfile.mkdtemp()) / f"coach-backup-{date.today().isoformat()}.db.gz"
+    backup.copy_database(db.db_path(), out)
+    conn = db.connect()
+    try:
+        db.kv_set(conn, "backup_downloaded_at", dt.now().isoformat(timespec="seconds"))
+    finally:
+        conn.close()
+    return FileResponse(out, filename=out.name, media_type="application/gzip")
+
+
+@app.get("/api/backup/status")
+def backup_status():
+    conn = db.connect()
+    try:
+        return backup.status(conn)
+    finally:
+        conn.close()
+
+
+@app.post("/api/backup/run")
+def backup_now():
+    """The "Back up now" button. Same as the daily timer on the server."""
+    return backup.run("button")
+
+
+# --- push notifications (app/notify.py) ---------------------------------------------------------
+
+@app.get("/sw.js")
+def service_worker() -> FileResponse:
+    """The service worker must be served from the site root (not /static/) so it covers every
+    page. no-cache: the phone re-checks it on each visit and picks up changes."""
+    return FileResponse(STATIC_DIR / "sw.js", media_type="text/javascript",
+                        headers={"Cache-Control": "no-cache"})
+
+
+class PushSub(BaseModel):
+    subscription: dict
+    device: str | None = None
+
+
+@app.get("/api/push")
+def push_status():
+    conn = db.connect()
+    try:
+        return {**notify.status(conn), "public_key": notify.keys(conn)[0]}
+    finally:
+        conn.close()
+
+
+@app.post("/api/push/subscribe")
+def push_subscribe(body: PushSub):
+    conn = db.connect()
+    try:
+        notify.subscribe(conn, body.subscription, (body.device or "")[:40] or None)
+        return notify.status(conn)
+    except notify.PushError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    finally:
+        conn.close()
+
+
+class PushEndpoint(BaseModel):
+    endpoint: str
+
+
+@app.post("/api/push/unsubscribe")
+def push_unsubscribe(body: PushEndpoint):
+    conn = db.connect()
+    try:
+        notify.unsubscribe(conn, body.endpoint)
+        return notify.status(conn)
+    finally:
+        conn.close()
+
+
+@app.post("/api/push/prefs")
+def push_prefs(body: dict):
+    conn = db.connect()
+    try:
+        return {"prefs": notify.set_prefs(conn, body)}
+    finally:
+        conn.close()
+
+
+@app.post("/api/push/test")
+def push_test():
+    conn = db.connect()
+    try:
+        r = notify.send(conn, "Coach", "Test notification. If you see this, it works.")
+        if not r["sent"]:
+            return JSONResponse({"error": "Nothing was delivered. " + ("; ".join(r["errors"]) or
+                                 "No device has notifications on."), **r}, status_code=502)
+        return r
+    finally:
+        conn.close()
+
+
+@app.get("/api/network")
+def network():
+    """The address to open on your phone (when LAN access is on)."""
+    import socket
+    ip = None
+    try:
+        # Opening a UDP "connection" sends nothing; it just makes the OS pick the
+        # network interface (and so the IP) it would use to reach the internet.
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 80))         # a reserved documentation address; never contacted
+            ip = s.getsockname()[0]
+    except OSError:
+        pass
+    port = int(os.getenv("PORT") or 8000)
+    lan = _is_true(os.getenv("ALLOW_LAN"))
+    ts_name = _tailscale_name()
+    ts_url = None
+    if ts_name and _tailscale_https(ts_name):
+        ts_url = f"https://{ts_name}"            # `tailscale serve` passes it on to us (server setup)
+    elif ts_name and lan:
+        ts_url = f"http://{ts_name}:{port}"      # only reachable when we listen beyond localhost
+    return {"lan_enabled": lan, "ip": ip, "url": f"http://{ip}:{port}" if ip else None,
+            "tailscale_url": ts_url}
+
+
+def _tailscale_name() -> str | None:
+    """This machine's Tailscale name (e.g. coach-vm.tail1234.ts.net), if Tailscale runs here.
+    That address works from your phone anywhere, as long as Tailscale is on there too."""
+    import json, shutil, subprocess
+    exe = shutil.which("tailscale")
+    if not exe:
+        return None
+    try:
+        out = subprocess.run([exe, "status", "--json"], capture_output=True, text=True, timeout=3)
+        return (json.loads(out.stdout)["Self"]["DNSName"] or "").rstrip(".") or None
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+        return None
+
+
+def _tailscale_https(name: str) -> bool:
+    """Is `tailscale serve` giving this machine an https address (https://<name>)?
+    Its status lists every served address, like "coach-vm.tail1234.ts.net:443"."""
+    import json, shutil, subprocess
+    exe = shutil.which("tailscale")
+    if not exe:
+        return False
+    try:
+        out = subprocess.run([exe, "serve", "status", "--json"], capture_output=True, text=True, timeout=3)
+        return f"{name}:443" in (json.loads(out.stdout or "{}").get("Web") or {})
+    except (OSError, ValueError, AttributeError, subprocess.TimeoutExpired):
+        return False
+
+
+def _is_true(value: str | None) -> bool:
+    return (value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def main() -> None:
+    # Localhost by default: 127.0.0.1 means only this Mac can open the app.
+    # ALLOW_LAN=true switches to 0.0.0.0 so your phone on the home Wi-Fi can reach it.
+    # On the server it's ALLOW_LAN=true too: Google's firewall blocks everything from the
+    # internet, so only devices on your Tailscale network can reach it.
+    allow_lan = _is_true(os.getenv("ALLOW_LAN"))
+    # "" = every address, IPv4 and IPv6 (asyncio opens one socket per family; "::" would be
+    # IPv6 only, and Tailscale gives the phone an IPv4 100.x address).
+    host = "" if allow_lan else "127.0.0.1"
+    port = int(os.getenv("PORT", "8000"))
+
+    if allow_lan:
+        print(f"LAN access ON: open http://<this Mac's IP>:{port} on your phone")
+    uvicorn.run(app, host=host, port=port)
+
+
+if __name__ == "__main__":
+    main()
